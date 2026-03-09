@@ -2,10 +2,26 @@ package main
 
 import (
 	"fmt"
+	"net/http"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
+
+const (
+	reset  = "\033[0m"
+	bold   = "\033[1m"
+	gray   = "\033[90m"
+	cyan   = "\033[36m"
+	green  = "\033[32m"
+	yellow = "\033[33m"
+	red    = "\033[31m"
+)
+
+func newClient() *http.Client {
+	return &http.Client{Timeout: 2 * time.Second}
+}
 
 func TestScenario1_BasicPayment(t *testing.T) {
 	cli := newClient()

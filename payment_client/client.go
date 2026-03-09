@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
-	"time"
 )
 
 type PayRequest struct {
@@ -14,20 +13,6 @@ type PayRequest struct {
 type PayResponse struct {
 	OrderID       string `json:"order_id"`
 	TransactionID string `json:"transaction_id"`
-}
-
-const (
-	reset  = "\033[0m"
-	bold   = "\033[1m"
-	gray   = "\033[90m"
-	cyan   = "\033[36m"
-	green  = "\033[32m"
-	yellow = "\033[33m"
-	red    = "\033[31m"
-)
-
-func newClient() *http.Client {
-	return &http.Client{Timeout: 2 * time.Second}
 }
 
 func pay(cli *http.Client, orderID string) (PayResponse, error) {

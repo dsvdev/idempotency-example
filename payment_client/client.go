@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -126,6 +127,62 @@ func main() {
 	} else {
 		fmt.Printf("%s│%s  ❌  %s%sИдемпотентность нарушена!%s       %s│%s\n", gray, reset, bold, red, reset, gray, reset)
 	}
+	fmt.Printf("%s└──────────────────────────────────────┘%s\n", gray, reset)
+	fmt.Println()
+
+	// --- Сценарий 3: параллельные запросы ---
+
+	fmt.Printf("%s╔══════════════════════════════════════╗%s\n", gray, reset)
+	fmt.Printf("%s║%s  ⚡  %sСценарий: два запроса сразу%s      %s║%s\n", gray, reset, bold, reset, gray, reset)
+	fmt.Printf("%s╚══════════════════════════════════════╝%s\n", gray, reset)
+	fmt.Println()
+
+	order3ID := uuid.New()
+	fmt.Printf("  📦 Заказ:       %s%s%s\n", cyan, order3ID.String(), reset)
+	fmt.Println()
+	fmt.Printf("  ⚡ %sОтправляем два запроса одновременно...%s\n", yellow, reset)
+	fmt.Println()
+
+	var wg sync.WaitGroup
+	concResults := make([]PayResponse, 2)
+	concErrs := make([]error, 2)
+
+	for i := range 2 {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			b, _ := json.Marshal(PayRequest{OrderID: order3ID.String()})
+			r, err := cli.Post("http://localhost:8080/pay", "application/json", bytes.NewReader(b))
+			if err != nil {
+				concErrs[idx] = err
+				return
+			}
+			defer r.Body.Close()
+			json.NewDecoder(r.Body).Decode(&concResults[idx]) //nolint
+		}(i)
+	}
+	wg.Wait()
+
+	for i, err := range concErrs {
+		if err != nil {
+			fmt.Printf("  ❌ %s%sОшибка запроса %d: %v%s\n", bold, red, i+1, err, reset)
+			log.Fatal()
+		}
+	}
+
+	fmt.Printf("  🚀 Запрос 1: %s%s%s\n", cyan, concResults[0].TransactionID, reset)
+	fmt.Printf("  🚀 Запрос 2: %s%s%s\n", cyan, concResults[1].TransactionID, reset)
+	fmt.Println()
+
+	fmt.Printf("%s┌──────────────────────────────────────┐%s\n", gray, reset)
+	if concResults[0].TransactionID == concResults[1].TransactionID {
+		fmt.Printf("%s│%s  ✅  %s%sДублирований нет!%s               %s│%s\n", gray, reset, bold, green, reset, gray, reset)
+	} else {
+		fmt.Printf("%s│%s  ❌  %s%sДублирование оплаты!%s            %s│%s\n", gray, reset, bold, red, reset, gray, reset)
+	}
+	fmt.Printf("%s├──────────────────────────────────────┤%s\n", gray, reset)
+	fmt.Printf("%s│%s  Запрос 1:   %s%-24s%s%s│%s\n", gray, reset, cyan, concResults[0].TransactionID[:8]+"...", reset, gray, reset)
+	fmt.Printf("%s│%s  Запрос 2:   %s%-24s%s%s│%s\n", gray, reset, cyan, concResults[1].TransactionID[:8]+"...", reset, gray, reset)
 	fmt.Printf("%s└──────────────────────────────────────┘%s\n", gray, reset)
 	fmt.Println()
 }

@@ -55,6 +55,7 @@ func createPayment(orderID string) uuid.UUID {
 	if !exists {
 		// Симулируем процесс оплаты только для новых заказов
 		time.Sleep(1 * time.Second)
+		fmt.Printf("💸 Обращаемся к платежной системе по заказу %s\n", orderID)
 		txID = uuid.New()
 
 		// Перепроверяем - не совершена ли оплата другим запросом

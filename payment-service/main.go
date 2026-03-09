@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -26,13 +27,12 @@ func handlePayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Симулируем процесс оплаты
-	time.Sleep(1 * time.Second)
+	txID := createPayment(req.OrderID)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(PayResponse{
 		OrderID:       req.OrderID,
-		TransactionID: uuid.New().String(),
+		TransactionID: txID.String(),
 	})
 }
 
@@ -40,4 +40,24 @@ func main() {
 	http.HandleFunc("/pay", handlePayment)
 	fmt.Println("Payment service listening on :8080")
 	log.Fatal(http.ListenAndServe(":8080", nil))
+}
+
+var (
+	mu           sync.Mutex
+	transactions = make(map[string]uuid.UUID) // orderID -> transactionID
+)
+
+func createPayment(orderID string) uuid.UUID {
+	mu.Lock()
+	txID, exists := transactions[orderID]
+	mu.Unlock()
+
+	if !exists {
+		// Симулируем процесс оплаты только для новых заказов
+		time.Sleep(1 * time.Second)
+		txID = uuid.New()
+		transactions[orderID] = txID
+	}
+
+	return txID
 }

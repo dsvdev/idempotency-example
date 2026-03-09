@@ -28,7 +28,13 @@ func handlePayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	txID := createPayment(req.OrderID)
+	idempotencyKey := r.Header.Get("Idempotency-Key")
+	if idempotencyKey == "" {
+		http.Error(w, "Idempotency-Key header is required", http.StatusBadRequest)
+		return
+	}
+
+	txID := createPayment(idempotencyKey)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(PayResponse{
@@ -49,22 +55,22 @@ var (
 	sfGroup      singleflight.Group
 )
 
-func createPayment(orderID string) uuid.UUID {
+func createPayment(idempotencyKey string) uuid.UUID {
 	mu.Lock()
-	if txID, exists := transactions[orderID]; exists {
+	if txID, exists := transactions[idempotencyKey]; exists {
 		mu.Unlock()
 		return txID
 	}
 	mu.Unlock()
 
-	result, _, _ := sfGroup.Do(orderID, func() (any, error) {
+	result, _, _ := sfGroup.Do(idempotencyKey, func() (any, error) {
 		// Симулируем процесс оплаты только для новых заказов
 		time.Sleep(1 * time.Second)
-		fmt.Printf("💸 Обращаемся к платежной системе по заказу %s\n", orderID)
+		fmt.Printf("💸 Обращаемся к платежной системе по заказу %s\n", idempotencyKey)
 		txID := uuid.New()
 
 		mu.Lock()
-		transactions[orderID] = txID
+		transactions[idempotencyKey] = txID
 		mu.Unlock()
 
 		return txID, nil

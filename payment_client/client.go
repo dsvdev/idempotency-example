@@ -31,10 +31,27 @@ const (
 	red    = "\033[31m"
 )
 
+func post(cli *http.Client, orderID, idempotencyKey string) (PayResponse, error) {
+	body, _ := json.Marshal(PayRequest{OrderID: orderID})
+	req, _ := http.NewRequest(http.MethodPost, "http://localhost:8080/pay", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", idempotencyKey)
+	resp, err := cli.Do(req)
+	if err != nil {
+		return PayResponse{}, err
+	}
+	defer resp.Body.Close()
+	var r PayResponse
+	err = json.NewDecoder(resp.Body).Decode(&r)
+	return r, err
+}
+
 func main() {
 	cli := &http.Client{
 		Timeout: 2 * time.Second,
 	}
+
+	// --- Сценарий 1: обычная оплата ---
 
 	fmt.Println()
 	fmt.Printf("%s╔══════════════════════════════════════╗%s\n", gray, reset)
@@ -45,23 +62,16 @@ func main() {
 	fmt.Printf("  🔧 %sГенерируем номер заказа...%s\n", gray, reset)
 
 	orderID := uuid.New()
+	idemKey1 := uuid.New()
 
 	fmt.Printf("  📦 Заказ:       %s%s%s\n", cyan, orderID.String(), reset)
+	fmt.Printf("  🔑 Idem. Key:   %s%s%s\n", cyan, idemKey1.String(), reset)
 	fmt.Println()
 	fmt.Printf("  🚀 %sОтправляем запрос на оплату...%s\n", yellow, reset)
 
-	body, _ := json.Marshal(PayRequest{OrderID: orderID.String()})
-
-	resp, err := cli.Post("http://localhost:8080/pay", "application/json", bytes.NewReader(body))
+	payResp, err := post(cli, orderID.String(), idemKey1.String())
 	if err != nil {
 		fmt.Printf("  ❌ %s%sОшибка: %v%s\n", bold, red, err, reset)
-		log.Fatal()
-	}
-	defer resp.Body.Close()
-
-	var payResp PayResponse
-	if err := json.NewDecoder(resp.Body).Decode(&payResp); err != nil {
-		fmt.Printf("  ❌ %s%sОшибка декодирования: %v%s\n", bold, red, err, reset)
 		log.Fatal()
 	}
 
@@ -82,23 +92,14 @@ func main() {
 	fmt.Println()
 
 	order2ID := uuid.New()
+	idemKey2 := uuid.New()
+
 	fmt.Printf("  📦 Заказ:       %s%s%s\n", cyan, order2ID.String(), reset)
+	fmt.Printf("  🔑 Idem. Key:   %s%s%s\n", cyan, idemKey2.String(), reset)
 	fmt.Println()
 
-	pay := func() (PayResponse, error) {
-		body2, _ := json.Marshal(PayRequest{OrderID: order2ID.String()})
-		resp2, err := cli.Post("http://localhost:8080/pay", "application/json", bytes.NewReader(body2))
-		if err != nil {
-			return PayResponse{}, err
-		}
-		defer resp2.Body.Close()
-		var r PayResponse
-		err = json.NewDecoder(resp2.Body).Decode(&r)
-		return r, err
-	}
-
 	fmt.Printf("  🚀 %sПопытка 1...%s\n", yellow, reset)
-	resp1, err := pay()
+	resp1, err := post(cli, order2ID.String(), idemKey2.String())
 	if err != nil {
 		fmt.Printf("  ⚡ %sСетевой сбой: %v%s\n", red, err, reset)
 		log.Fatal()
@@ -109,8 +110,8 @@ func main() {
 	fmt.Printf("  ⚡ %sСимулируем сбой: клиент не получил ответ, ретраим...%s\n", red, reset)
 	fmt.Println()
 
-	fmt.Printf("  🚀 %sПопытка 2 (тот же order_id)...%s\n", yellow, reset)
-	resp2, err := pay()
+	fmt.Printf("  🚀 %sПопытка 2 (тот же Idempotency-Key)...%s\n", yellow, reset)
+	resp2, err := post(cli, order2ID.String(), idemKey2.String())
 	if err != nil {
 		fmt.Printf("  ❌ %s%sОшибка: %v%s\n", bold, red, err, reset)
 		log.Fatal()
@@ -133,12 +134,15 @@ func main() {
 	// --- Сценарий 3: параллельные запросы ---
 
 	fmt.Printf("%s╔══════════════════════════════════════╗%s\n", gray, reset)
-	fmt.Printf("%s║%s  ⚡  %sСценарий: два запроса сразу%s      %s║%s\n", gray, reset, bold, reset, gray, reset)
+	fmt.Printf("%s║%s  ⚡  %sСценарий: два запроса сразу%s     %s║%s\n", gray, reset, bold, reset, gray, reset)
 	fmt.Printf("%s╚══════════════════════════════════════╝%s\n", gray, reset)
 	fmt.Println()
 
 	order3ID := uuid.New()
+	idemKey3 := uuid.New()
+
 	fmt.Printf("  📦 Заказ:       %s%s%s\n", cyan, order3ID.String(), reset)
+	fmt.Printf("  🔑 Idem. Key:   %s%s%s\n", cyan, idemKey3.String(), reset)
 	fmt.Println()
 	fmt.Printf("  ⚡ %sОтправляем два запроса одновременно...%s\n", yellow, reset)
 	fmt.Println()
@@ -151,14 +155,7 @@ func main() {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			b, _ := json.Marshal(PayRequest{OrderID: order3ID.String()})
-			r, err := cli.Post("http://localhost:8080/pay", "application/json", bytes.NewReader(b))
-			if err != nil {
-				concErrs[idx] = err
-				return
-			}
-			defer r.Body.Close()
-			json.NewDecoder(r.Body).Decode(&concResults[idx]) //nolint
+			concResults[idx], concErrs[idx] = post(cli, order3ID.String(), idemKey3.String())
 		}(i)
 	}
 	wg.Wait()
@@ -183,6 +180,52 @@ func main() {
 	fmt.Printf("%s├──────────────────────────────────────┤%s\n", gray, reset)
 	fmt.Printf("%s│%s  Запрос 1:   %s%-24s%s%s│%s\n", gray, reset, cyan, concResults[0].TransactionID[:8]+"...", reset, gray, reset)
 	fmt.Printf("%s│%s  Запрос 2:   %s%-24s%s%s│%s\n", gray, reset, cyan, concResults[1].TransactionID[:8]+"...", reset, gray, reset)
+	fmt.Printf("%s└──────────────────────────────────────┘%s\n", gray, reset)
+	fmt.Println()
+
+	// --- Сценарий 4: разные ключи — разные транзакции ---
+
+	fmt.Printf("%s╔══════════════════════════════════════╗%s\n", gray, reset)
+	fmt.Printf("%s║%s  💰  %sСценарий: частичные оплаты%s      %s║%s\n", gray, reset, bold, reset, gray, reset)
+	fmt.Printf("%s╚══════════════════════════════════════╝%s\n", gray, reset)
+	fmt.Println()
+
+	order4ID := uuid.New()
+	idemKey4a := uuid.New() // оплата с карты клиента
+	idemKey4b := uuid.New() // оплата со счёта платформы
+
+	fmt.Printf("  📦 Заказ:         %s%s%s\n", cyan, order4ID.String(), reset)
+	fmt.Printf("  🔑 Ключ (карта):  %s%s%s\n", cyan, idemKey4a.String(), reset)
+	fmt.Printf("  🔑 Ключ (счёт):   %s%s%s\n", cyan, idemKey4b.String(), reset)
+	fmt.Println()
+
+	fmt.Printf("  🚀 %sОплата с карты клиента...%s\n", yellow, reset)
+	respA, err := post(cli, order4ID.String(), idemKey4a.String())
+	if err != nil {
+		fmt.Printf("  ❌ %s%sОшибка: %v%s\n", bold, red, err, reset)
+		log.Fatal()
+	}
+	fmt.Printf("  ✅ Transaction: %s%s%s\n", green, respA.TransactionID, reset)
+	fmt.Println()
+
+	fmt.Printf("  🚀 %sОплата со счёта платформы...%s\n", yellow, reset)
+	respB, err := post(cli, order4ID.String(), idemKey4b.String())
+	if err != nil {
+		fmt.Printf("  ❌ %s%sОшибка: %v%s\n", bold, red, err, reset)
+		log.Fatal()
+	}
+	fmt.Printf("  ✅ Transaction: %s%s%s\n", green, respB.TransactionID, reset)
+	fmt.Println()
+
+	fmt.Printf("%s┌──────────────────────────────────────┐%s\n", gray, reset)
+	if respA.TransactionID != respB.TransactionID {
+		fmt.Printf("%s│%s  ✅  %s%sДве разные транзакции!%s          %s│%s\n", gray, reset, bold, green, reset, gray, reset)
+	} else {
+		fmt.Printf("%s│%s  ❌  %s%sТранзакции совпали!%s             %s│%s\n", gray, reset, bold, red, reset, gray, reset)
+	}
+	fmt.Printf("%s├──────────────────────────────────────┤%s\n", gray, reset)
+	fmt.Printf("%s│%s  Карта:      %s%-24s%s%s│%s\n", gray, reset, cyan, respA.TransactionID[:8]+"...", reset, gray, reset)
+	fmt.Printf("%s│%s  Счёт:       %s%-24s%s%s│%s\n", gray, reset, cyan, respB.TransactionID[:8]+"...", reset, gray, reset)
 	fmt.Printf("%s└──────────────────────────────────────┘%s\n", gray, reset)
 	fmt.Println()
 }

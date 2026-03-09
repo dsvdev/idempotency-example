@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"golang.org/x/sync/singleflight"
 	"log"
 	"net/http"
 	"sync"
@@ -45,27 +46,29 @@ func main() {
 var (
 	mu           sync.Mutex
 	transactions = make(map[string]uuid.UUID) // orderID -> transactionID
+	sfGroup      singleflight.Group
 )
 
 func createPayment(orderID string) uuid.UUID {
 	mu.Lock()
-	txID, exists := transactions[orderID]
+	if txID, exists := transactions[orderID]; exists {
+		mu.Unlock()
+		return txID
+	}
 	mu.Unlock()
 
-	if !exists {
+	result, _, _ := sfGroup.Do(orderID, func() (any, error) {
 		// Симулируем процесс оплаты только для новых заказов
 		time.Sleep(1 * time.Second)
 		fmt.Printf("💸 Обращаемся к платежной системе по заказу %s\n", orderID)
-		txID = uuid.New()
+		txID := uuid.New()
 
-		// Перепроверяем - не совершена ли оплата другим запросом
 		mu.Lock()
-		_, exists := transactions[orderID]
-		if !exists {
-			transactions[orderID] = txID
-		}
+		transactions[orderID] = txID
 		mu.Unlock()
-	}
 
-	return transactions[orderID]
+		return txID, nil
+	})
+
+	return result.(uuid.UUID)
 }

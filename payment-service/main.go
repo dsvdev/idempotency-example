@@ -56,8 +56,15 @@ func createPayment(orderID string) uuid.UUID {
 		// Симулируем процесс оплаты только для новых заказов
 		time.Sleep(1 * time.Second)
 		txID = uuid.New()
-		transactions[orderID] = txID
+
+		// Перепроверяем - не совершена ли оплата другим запросом
+		mu.Lock()
+		_, exists := transactions[orderID]
+		if !exists {
+			transactions[orderID] = txID
+		}
+		mu.Unlock()
 	}
 
-	return txID
+	return transactions[orderID]
 }

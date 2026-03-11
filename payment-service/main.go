@@ -64,6 +64,15 @@ func createPayment(idempotencyKey string) uuid.UUID {
 	mu.Unlock()
 
 	result, _, _ := sfGroup.Do(idempotencyKey, func() (any, error) {
+		// Повторная проверка: пока мы ждали своей очереди в sfGroup,
+		// предыдущий вызов мог уже завершиться и записать результат.
+		mu.Lock()
+		if txID, exists := transactions[idempotencyKey]; exists {
+			mu.Unlock()
+			return txID, nil
+		}
+		mu.Unlock()
+
 		// Симулируем процесс оплаты только для новых заказов
 		time.Sleep(1 * time.Second)
 		fmt.Printf("💸 Обращаемся к платежной системе по заказу %s\n", idempotencyKey)

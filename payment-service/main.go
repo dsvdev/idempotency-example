@@ -58,6 +58,13 @@ func createPayment(orderID string) uuid.UUID {
 	mu.Unlock()
 
 	result, _, _ := sfGroup.Do(orderID, func() (any, error) {
+		mu.Lock()
+		if txID, exists := transactions[orderID]; exists {
+			mu.Unlock()
+			return txID, nil
+		}
+		mu.Unlock()
+
 		// Симулируем процесс оплаты только для новых заказов
 		time.Sleep(1 * time.Second)
 		fmt.Printf("💸 Обращаемся к платежной системе по заказу %s\n", orderID)
